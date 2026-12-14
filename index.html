@@ -189,6 +189,7 @@
   .run-row{display:flex; align-items:center; gap:16px; margin-top:16px; flex-wrap:wrap}
   .btn-run{border:0; background:var(--orange); color:#fff; font:inherit; font-weight:700; font-size:15px; padding:10px 28px; border-radius:999px; cursor:pointer}
   .btn-run:disabled{background:var(--gray); cursor:not-allowed}
+  .btn-sq:disabled, .local input:disabled{opacity:.5; cursor:not-allowed}
   .prog{flex:1; min-width:220px; display:flex; flex-direction:column; gap:4px; font-size:13px; color:var(--ink-2)}
   .prog-bar{height:8px; background:var(--bg-2); border:1px solid var(--line); border-radius:999px; overflow:hidden}
   #prog-fill{height:100%; width:0; background:var(--navy); transition:width .4s}
@@ -541,6 +542,7 @@ document.querySelectorAll(".env").forEach(card=>{
 
   // local folder browser (server reads the folder directly; nothing is uploaded)
   const browse = async path => {
+    if (!online) return;  // no demo server (e.g. GitHub Pages): /api/* would return the site's HTML 404
     try {
       const r = await fetch(`/api/browse?path=${encodeURIComponent(path)}`), d = await r.json();
       if (!r.ok) throw new Error(d.error);
@@ -583,7 +585,9 @@ document.querySelectorAll(".env").forEach(card=>{
       $("presets").querySelectorAll("button").forEach(b=>b.addEventListener("click", ()=>browse(b.dataset.path)));
       $("presets").querySelectorAll("select").forEach(sel=>sel.addEventListener("change", ()=>sel.value && browse(sel.value))); srv.className = "srv ok"; srv.innerHTML = "데모 서버 연결됨 · 이 PC에 있는 데이터로 이 PC에서 계산합니다."; })
     .catch(() => { srv.className = "srv off";
-      srv.innerHTML = "이 페이지에서는 계산 서버가 없어 실행되지 않습니다. 직접 돌려 보려면 <a href=\"https://github.com/shyun-28/msa-keyframe\">저장소</a>를 받아 README대로 설치한 뒤 <code>python server.py</code>를 실행하고 <code>http://localhost:8000/#try</code>를 여세요."; runBtn.disabled = true; })
+      srv.innerHTML = "이 페이지에서는 계산 서버가 없어 실행되지 않습니다. 직접 돌려 보려면 <a href=\"https://github.com/shyun-28/msa-keyframe\">저장소</a>를 받아 README대로 설치한 뒤 <code>python server.py</code>를 실행하고 <code>http://localhost:8000/#try</code>를 여세요."; runBtn.disabled = true;
+      ["local-path", "local-go", "local-up"].forEach(id=>$(id).disabled = true);
+      $("local-info").textContent = "서버가 실행 중일 때만 폴더를 열 수 있습니다."; })
     .finally(refresh);
 
   // file collection (input, folder input, drag & drop with folders)

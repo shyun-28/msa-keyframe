@@ -11,8 +11,9 @@ Binds to 127.0.0.1 only. Jobs run one at a time.
 
 --public is for exposing the server to the internet through a tunnel: the
 GitHub Pages copy of the page may call it (CORS), folders can only be opened
-inside the dataset roots of configs/demo_datasets.yaml, uploads are refused
-and only a few jobs may wait at once.
+inside the dataset roots of configs/demo_datasets.yaml, uploads are capped per
+file, per upload session and in total, and only a few jobs may wait at once.
+Uploads (in both modes) are deleted JOB_TTL after their last file or job.
 """
 
 import argparse
@@ -55,6 +56,14 @@ LOCAL_HOSTS = {"localhost", "127.0.0.1"}
 MAX_PENDING = 3       # queued + running jobs before /api/run answers 503
 JOB_TTL = 3600        # finished jobs (and their results/demo/<id>) are dropped after this many seconds
 MAX_BODY = 64 * 1024  # /api/run request body
+# upload caps, enforced with --public (a quick tunnel also caps one request at 100 MB)
+PUBLIC_FILE_MB = 64
+PUBLIC_SESSION_MB = 2048         # the page sends at most 1.7 GB of scans
+PUBLIC_SESSION_FILES = MAX_FRAMES + 2
+PUBLIC_UPLOADS_GB = 20           # all sessions together
+MIN_FREE_GB = 20                 # never fill the disk below this
+UPLOADS = {}                     # session -> {"bytes", "files", "touched"}
+UPLOAD_LOCK = threading.Lock()
 
 # KITTI sequences on this PC, offered as one-click shortcuts in the folder browser
 KITTI00_CACHE = os.path.join(ROOT, "results", "kitti_00_4541", "stage1_cache.npz")  # from run.py
@@ -246,6 +255,57 @@ def prune_jobs():
             shutil.rmtree(os.path.join(DEMO_DIR, jid), ignore_errors=True)
 
 
+def load_uploads():
+    """Account for upload sessions already on disk (server restart)."""
+    if not os.path.isdir(UPLOAD_DIR):
+        return
+    for e in os.scandir(UPLOAD_DIR):
+        if e.is_dir():
+            files = [f for f in os.scandir(e.path) if f.is_file()]
+            UPLOADS[e.name] = {"bytes": sum(f.stat().st_size for f in files), "files": len(files),
+                               "touched": max([f.stat().st_mtime for f in files] or [e.stat().st_mtime])}
+
+
+def prune_uploads():
+    """Delete upload sessions untouched for JOB_TTL that no waiting or running job needs."""
+    busy = {os.path.basename(j["folder"]) for j in JOBS.values()
+            if j.get("source") == "upload" and j["state"] in ("queued", "running")}
+    now = time.time()
+    with UPLOAD_LOCK:
+        for sid, u in list(UPLOADS.items()):
+            if sid not in busy and now - u["touched"] > JOB_TTL:
+                UPLOADS.pop(sid)
+                shutil.rmtree(os.path.join(UPLOAD_DIR, sid), ignore_errors=True)
+
+
+def upload_refusal(session, name, length):
+    """Why a public server refuses this file (HTTP status, message), or None. Reserves the space."""
+    with UPLOAD_LOCK:
+        u = UPLOADS.setdefault(session, {"bytes": 0, "files": 0, "touched": time.time()})
+        old = os.path.join(UPLOAD_DIR, session, name)
+        old_size = os.path.getsize(old) if os.path.isfile(old) else 0
+        if PUBLIC:
+            if length > PUBLIC_FILE_MB << 20:
+                return 413, f"파일 하나는 {PUBLIC_FILE_MB} MB까지 올릴 수 있습니다"
+            if u["bytes"] - old_size + length > PUBLIC_SESSION_MB << 20 or u["files"] + (not old_size) > PUBLIC_SESSION_FILES:
+                return 413, f"한 번에 {PUBLIC_SESSION_MB / 1024:.0f} GB, 파일 {PUBLIC_SESSION_FILES:,}개까지 올릴 수 있습니다"
+            if (sum(x["bytes"] for x in UPLOADS.values()) + length > PUBLIC_UPLOADS_GB << 30
+                    or shutil.disk_usage(ROOT).free - length < MIN_FREE_GB << 30):
+                return 507, "서버 저장 공간이 부족합니다. 잠시 후 다시 시도해 주세요"
+        u["bytes"] += length - old_size
+        u["files"] += not old_size
+        u["touched"] = time.time()
+    return None
+
+
+def upload_failed(session, name, length, existed):
+    with UPLOAD_LOCK:
+        u = UPLOADS.get(session)
+        if u:
+            u["bytes"] -= length
+            u["files"] -= not existed
+
+
 class Handler(BaseHTTPRequestHandler):
     def _cors_origin(self):
         """The request's Origin if a public server should answer it with CORS headers."""
@@ -324,25 +384,37 @@ class Handler(BaseHTTPRequestHandler):
             length = max(0, int(self.headers.get("Content-Length", 0)))
         except ValueError:
             return self._send(400, {"error": "bad Content-Length"})
-        if PUBLIC and url.path == "/api/upload":
-            self.close_connection = True  # don't read the body
-            return self._send(403, {"error": "공개 데모에서는 업로드를 받지 않습니다"})
         if url.path == "/api/upload":
             session = q.get("session", [""])[0]
             name = os.path.basename(q.get("name", [""])[0])
             if not re.fullmatch(r"[0-9a-f]{32}", session) or not UPLOAD_NAMES.match(name):
-                self.rfile.read(length)
+                self.close_connection = True  # don't read the body
                 return self._send(400, {"error": "지원하지 않는 파일입니다 (.bin, .pcd, poses.txt, calib.txt)"})
+            if session not in UPLOADS:  # first file of a new session
+                prune_uploads()
             folder = os.path.join(UPLOAD_DIR, session)
+            dest = os.path.join(folder, name)
+            existed = os.path.isfile(dest)
+            refusal = upload_refusal(session, name, length)
+            if refusal:
+                self.close_connection = True
+                return self._send(refusal[0], {"error": refusal[1]})
             os.makedirs(folder, exist_ok=True)
-            with open(os.path.join(folder, name), "wb") as f:
-                remaining = length
+            part = dest + ".part"  # written fully, then renamed: a dropped upload leaves no truncated scan
+            remaining = length
+            with open(part, "wb") as f:
                 while remaining:
                     chunk = self.rfile.read(min(remaining, 1 << 20))
                     if not chunk:
                         break
                     f.write(chunk)
                     remaining -= len(chunk)
+            if remaining:
+                os.remove(part)
+                upload_failed(session, name, length, existed)
+                self.close_connection = True
+                return self._send(400, {"error": "업로드가 중간에 끊겼습니다"})
+            os.replace(part, dest)
             return self._send(200, {"ok": True})
         if url.path == "/api/run":
             if length > MAX_BODY:
@@ -378,6 +450,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(400, {"error": "업로드된 파일이 없습니다"})
                 if not any(f.lower().endswith(SCAN_EXTS) for f in os.listdir(folder)):
                     return self._send(400, {"error": ".bin 또는 .pcd 스캔이 없습니다"})
+                with UPLOAD_LOCK:
+                    if session in UPLOADS:
+                        UPLOADS[session]["touched"] = time.time()  # kept JOB_TTL past the run request
                 job.update(source="upload", folder=folder)
             JOBS[job["id"]] = job
             QUEUE.put(job)
@@ -396,12 +471,15 @@ def main():
     if a.clean:
         shutil.rmtree(UPLOAD_DIR, ignore_errors=True)
         shutil.rmtree(DEMO_DIR, ignore_errors=True)
+    load_uploads()
+    prune_uploads()
     global PRESETS
     PRESETS = presets()  # scanned once at start-up (counting scans in every folder)
     threading.Thread(target=worker, daemon=True).start()
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
     groups = ", ".join("%s %d" % (g["group"], len(g["items"])) for g in PRESETS) or "none"
-    mode = "PUBLIC (dataset folders only, no uploads)" if PUBLIC else "local"
+    mode = (f"PUBLIC (dataset folders only, uploads <= {PUBLIC_FILE_MB} MB/file, "
+            f"{PUBLIC_SESSION_MB / 1024:.0f} GB/run, {PUBLIC_UPLOADS_GB} GB total)") if PUBLIC else "local"
     print(f"MSA demo server [{mode}]: http://localhost:{a.port}  (shortcuts: {groups})", flush=True)
     srv.serve_forever()
 

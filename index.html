@@ -345,8 +345,8 @@
     <label class="src-opt"><input type="radio" name="src" value="local" checked>
       <span><b>서버 PC의 데이터</b><small>KITTI · DiTer · SeePerSea 바로가기 또는 스캔 폴더 · 업로드 없이 서버가 바로 읽음 · 크기 제한 없음</small></span>
     </label>
-    <label class="src-opt soon" title="다른 PC에서 접속해 실행하는 기능은 준비 중입니다"><input type="radio" name="src" value="upload" disabled>
-      <span><b>파일 업로드 <span class="tag">준비 중</span></b><small>다른 PC에서 접속해 자기 LiDAR 데이터로 실행하는 기능 · 지원 예정</small></span>
+    <label class="src-opt"><input type="radio" name="src" value="upload">
+      <span><b>파일 업로드</b><small>내 PC의 LiDAR 스캔(.bin · .pcd)을 서버로 올려 실행 · 1.7 GB까지 · 올린 파일은 1시간 뒤 서버에서 삭제</small></span>
     </label>
   </div>
 
@@ -649,7 +649,8 @@ document.querySelectorAll(".env").forEach(card=>{
           const body = new Uint8Array(await f.arrayBuffer());
           const r = await fetch(`${API}/api/upload?session=${session}&name=${encodeURIComponent(f.name)}`,
                                 {method:"POST", body, signal:ctrl.signal});
-          if (r.status === 400) throw Object.assign(new Error((await r.json()).error), {fatal:true});
+          if ((r.status >= 400 && r.status < 500) || r.status === 507)  // refused (bad file, over a cap): retrying won't help
+            throw Object.assign(new Error((await r.json().catch(()=>({}))).error || r.statusText), {fatal:true});
           if (!r.ok) throw new Error(r.statusText);
           return;
         } catch (e) {

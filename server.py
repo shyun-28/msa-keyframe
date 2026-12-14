@@ -6,6 +6,13 @@ Serves index.html and assets/, accepts LiDAR scans uploaded from the page or
 reads a scan folder on this PC directly (no upload, no size cap), runs the same pipeline as run.py (KISS-ICP -> sampling -> OverlapTransformer /
 small_gicp / iSAM2) and returns metrics, trajectories, keyframes and loops.
 Binds to 127.0.0.1 only. Jobs run one at a time.
+
+    .venv/bin/python server.py --public   # behind a tunnel (tools/public_demo.sh)
+
+--public is for exposing the server to the internet through a tunnel: the
+GitHub Pages copy of the page may call it (CORS), folders can only be opened
+inside the dataset roots of configs/demo_datasets.yaml, uploads are refused
+and only a few jobs may wait at once.
 """
 
 import argparse
@@ -42,6 +49,12 @@ BROWSE_START = "/HDD" if os.path.isdir("/HDD") else os.path.expanduser("~")
 ALLOWED_METHODS = {"all", "msa", "fixed_1", "fixed_2", "fixed_3", "entropy", "spaciousness"}
 UPLOAD_NAMES = re.compile(r"^[\w.\-]+\.(bin|pcd)$|^(poses|calib)\.txt$", re.I)
 MAX_FRAMES = 6000
+PUBLIC = False                                  # set by --public
+PUBLIC_ORIGINS = {"https://shyun-28.github.io"}  # pages allowed to call a public server
+LOCAL_HOSTS = {"localhost", "127.0.0.1"}
+MAX_PENDING = 3       # queued + running jobs before /api/run answers 503
+JOB_TTL = 3600        # finished jobs (and their results/demo/<id>) are dropped after this many seconds
+MAX_BODY = 64 * 1024  # /api/run request body
 
 # KITTI sequences on this PC, offered as one-click shortcuts in the folder browser
 KITTI00_CACHE = os.path.join(ROOT, "results", "kitti_00_4541", "stage1_cache.npz")  # from run.py
@@ -55,6 +68,14 @@ def dataset_for(path):
         if path == root or path.startswith(root + os.sep):
             return d
     return {}
+
+
+def dataset_roots():
+    return [os.path.realpath(d["root"]) for d in DATASETS if os.path.isdir(d["root"])]
+
+
+def in_dataset_roots(path):
+    return any(path == r or path.startswith(r + os.sep) for r in dataset_roots())
 
 
 def frontend_cfg(path):
@@ -88,7 +109,10 @@ def scan_folder_info(path):
 
 
 def browse(path):
-    path = os.path.realpath(path or BROWSE_START)
+    start = (dataset_roots() or [BROWSE_START])[0] if PUBLIC else BROWSE_START
+    path = os.path.realpath(path or start)
+    if PUBLIC and not in_dataset_roots(path):
+        raise ValueError("공개 데모에서는 데이터셋 폴더만 열 수 있습니다")
     if not os.path.isdir(path):
         raise ValueError("폴더가 아닙니다")
     dirs = []
@@ -105,6 +129,8 @@ def browse(path):
             if len(dirs) >= 500:
                 break
     parent = os.path.dirname(path)
+    if PUBLIC and not in_dataset_roots(parent):
+        parent = path  # no way up out of the dataset roots
     ds = dataset_for(path)
     return {"path": path, "parent": parent if parent != path else None, "dirs": dirs,
             "frontend": frontend_cfg(path)["name"], "note": ds.get("note"), **scan_folder_info(path)}
@@ -211,7 +237,29 @@ def worker():
             job.update(state="error", stage="오류", error=f"{type(e).__name__}: {e}")
 
 
+def prune_jobs():
+    """Forget finished jobs older than JOB_TTL and delete their outputs."""
+    now = time.time()
+    for jid, j in list(JOBS.items()):
+        if j["state"] in ("done", "error") and now - j["created"] > JOB_TTL:
+            JOBS.pop(jid, None)
+            shutil.rmtree(os.path.join(DEMO_DIR, jid), ignore_errors=True)
+
+
 class Handler(BaseHTTPRequestHandler):
+    def _cors_origin(self):
+        """The request's Origin if a public server should answer it with CORS headers."""
+        origin = self.headers.get("Origin")
+        return origin if PUBLIC and origin in PUBLIC_ORIGINS else None
+
+    def _allowed(self):
+        """Refuse DNS rebinding (local mode) and cross-site requests from other pages."""
+        host = self.headers.get("Host", "")
+        if not PUBLIC and urlparse("//" + host).hostname not in LOCAL_HOSTS:
+            return False
+        origin = self.headers.get("Origin")
+        return origin is None or urlparse(origin).netloc == host or self._cors_origin() is not None
+
     def _send(self, code, body, ctype="application/json; charset=utf-8"):
         if not isinstance(body, (bytes, bytearray)):
             body = json.dumps(body, ensure_ascii=False).encode()
@@ -219,19 +267,36 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        if self._cors_origin():
+            self.send_header("Access-Control-Allow-Origin", self._cors_origin())
+            self.send_header("Vary", "Origin")
         self.end_headers()
         self.wfile.write(body)
+
+    def do_OPTIONS(self):  # CORS preflight for POST /api/run from the Pages copy
+        if not self._cors_origin():
+            return self._send(403, {"error": "forbidden"})
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", self._cors_origin())
+        self.send_header("Access-Control-Allow-Methods", "GET, POST")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Max-Age", "600")
+        self.send_header("Vary", "Origin")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def log_message(self, fmt, *args):
         if "/api/job" not in (args[0] if args else ""):
             super().log_message(fmt, *args)
 
     def do_GET(self):
+        if not self._allowed():
+            return self._send(403, {"error": "forbidden"})
         url = urlparse(self.path)
         q = parse_qs(url.query)
         if url.path == "/api/health":
             return self._send(200, {"ok": True, "busy": any(j["state"] == "running" for j in JOBS.values()),
-                                    "presets": PRESETS})
+                                    "public": PUBLIC, "presets": PRESETS})
         if url.path == "/api/browse":
             try:
                 return self._send(200, browse(q.get("path", [""])[0]))
@@ -251,9 +316,17 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, f.read(), mimetypes.guess_type(path)[0] or "application/octet-stream")
 
     def do_POST(self):
+        if not self._allowed():
+            return self._send(403, {"error": "forbidden"})
         url = urlparse(self.path)
         q = parse_qs(url.query)
-        length = int(self.headers.get("Content-Length", 0))
+        try:
+            length = max(0, int(self.headers.get("Content-Length", 0)))
+        except ValueError:
+            return self._send(400, {"error": "bad Content-Length"})
+        if PUBLIC and url.path == "/api/upload":
+            self.close_connection = True  # don't read the body
+            return self._send(403, {"error": "공개 데모에서는 업로드를 받지 않습니다"})
         if url.path == "/api/upload":
             session = q.get("session", [""])[0]
             name = os.path.basename(q.get("name", [""])[0])
@@ -272,16 +345,27 @@ class Handler(BaseHTTPRequestHandler):
                     remaining -= len(chunk)
             return self._send(200, {"ok": True})
         if url.path == "/api/run":
+            if length > MAX_BODY:
+                self.close_connection = True
+                return self._send(413, {"error": "request too large"})
             try:
                 req = json.loads(self.rfile.read(length) or b"{}")
-            except json.JSONDecodeError:
-                return self._send(400, {"error": "bad json"})
+                if not isinstance(req, dict):
+                    raise ValueError
+                max_frames = max(0, int(req.get("max_frames") or 0))
+            except (ValueError, TypeError):  # JSONDecodeError is a ValueError
+                return self._send(400, {"error": "bad request"})
+            prune_jobs()
+            if sum(j["state"] in ("queued", "running") for j in JOBS.values()) >= MAX_PENDING:
+                return self._send(503, {"error": "대기 중인 작업이 많습니다. 잠시 후 다시 실행해 주세요"})
             methods = ["all"] + [m for m in req.get("methods", []) if m in ALLOWED_METHODS and m != "all"]
             job = {"id": uuid.uuid4().hex, "state": "queued", "stage": "대기 중", "progress": 0.0,
-                   "methods": methods, "max_frames": int(req.get("max_frames") or 0), "created": time.time(),
+                   "methods": methods, "max_frames": max_frames, "created": time.time(),
                    "descriptor": req.get("descriptor") if req.get("descriptor") in DESC_CFGS else "overlap_transformer"}
             if req.get("path"):
                 folder = os.path.realpath(str(req["path"]))
+                if PUBLIC and not in_dataset_roots(folder):
+                    return self._send(403, {"error": "공개 데모에서는 데이터셋 폴더만 실행할 수 있습니다"})
                 if not os.path.isdir(folder):
                     return self._send(400, {"error": "폴더를 찾을 수 없습니다"})
                 if not scan_folder_info(folder)["scans"]:
@@ -305,7 +389,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--clean", action="store_true", help="delete previous uploads and demo results")
+    ap.add_argument("--public", action="store_true", help="restrict the server for exposure through a tunnel")
     a = ap.parse_args()
+    global PUBLIC
+    PUBLIC = a.public
     if a.clean:
         shutil.rmtree(UPLOAD_DIR, ignore_errors=True)
         shutil.rmtree(DEMO_DIR, ignore_errors=True)
@@ -314,7 +401,8 @@ def main():
     threading.Thread(target=worker, daemon=True).start()
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
     groups = ", ".join("%s %d" % (g["group"], len(g["items"])) for g in PRESETS) or "none"
-    print(f"MSA demo server: http://localhost:{a.port}  (shortcuts: {groups})")
+    mode = "PUBLIC (dataset folders only, no uploads)" if PUBLIC else "local"
+    print(f"MSA demo server [{mode}]: http://localhost:{a.port}  (shortcuts: {groups})", flush=True)
     srv.serve_forever()
 
 

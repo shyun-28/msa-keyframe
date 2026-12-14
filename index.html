@@ -343,7 +343,7 @@
 
   <div class="try-src" role="radiogroup" aria-label="데이터">
     <label class="src-opt"><input type="radio" name="src" value="local" checked>
-      <span><b>이 PC의 데이터</b><small>KITTI · DiTer · SeePerSea 바로가기 또는 스캔 폴더 · 업로드 없이 서버가 바로 읽음 · 크기 제한 없음</small></span>
+      <span><b>서버 PC의 데이터</b><small>KITTI · DiTer · SeePerSea 바로가기 또는 스캔 폴더 · 업로드 없이 서버가 바로 읽음 · 크기 제한 없음</small></span>
     </label>
     <label class="src-opt soon" title="다른 PC에서 접속해 실행하는 기능은 준비 중입니다"><input type="radio" name="src" value="upload" disabled>
       <span><b>파일 업로드 <span class="tag">준비 중</span></b><small>다른 PC에서 접속해 자기 LiDAR 데이터로 실행하는 기능 · 지원 예정</small></span>
@@ -525,7 +525,7 @@ document.querySelectorAll(".env").forEach(card=>{
   const descriptor = () => descChips.find(c=>c.getAttribute("aria-pressed")==="true").dataset.d;
   const COLOR = {all:"#6b7a90", msa:"#1b3557", fixed_2:"#2b5a8a"};
   const isScan = n => /\.(bin|pcd)$/i.test(n), isAux = n => /^(poses|calib)\.txt$/i.test(n);
-  let online = false, busy = false, files = [];
+  let online = false, busy = false, files = [], API = "";  // API: demo server base URL ("" = this origin)
 
   const say = (html, on=true) => { status.innerHTML = html; status.classList.toggle("on", on); };
   const src = () => document.querySelector("input[name=src]:checked").value;
@@ -542,9 +542,9 @@ document.querySelectorAll(".env").forEach(card=>{
 
   // local folder browser (server reads the folder directly; nothing is uploaded)
   const browse = async path => {
-    if (!online) return;  // no demo server (e.g. GitHub Pages): /api/* would return the site's HTML 404
+    if (!online) return;  // no demo server reachable: /api/* would return the site's HTML 404
     try {
-      const r = await fetch(`/api/browse?path=${encodeURIComponent(path)}`), d = await r.json();
+      const r = await fetch(`${API}/api/browse?path=${encodeURIComponent(path)}`), d = await r.json();
       if (!r.ok) throw new Error(d.error);
       local = d; $("local-path").value = d.path;
       $("presets").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed", b.dataset.path === d.path));
@@ -573,9 +573,13 @@ document.querySelectorAll(".env").forEach(card=>{
   $("local-path").addEventListener("keydown", e=>{ if (e.key === "Enter") browse($("local-path").value.trim()); });
   $("local-up").addEventListener("click", ()=>local && local.parent && browse(local.parent));
 
-  // server check
+  // server check: this origin first (page served by server.py), else the public demo
+  // server named in demo-server.json (tools/public_demo.sh writes it for GitHub Pages)
   const http = location.protocol.startsWith("http");
-  (http ? fetch("/api/health").then(r=>r.json()) : Promise.reject())
+  const health = base => fetch(`${base}/api/health`, {cache:"no-store"}).then(r=>{ if (!r.ok) throw new Error(); return r.json(); });
+  (http ? health("").catch(()=>fetch("demo-server.json", {cache:"no-store"}).then(r=>r.json())
+            .then(c=>{ if (!c.url) throw new Error(); API = c.url.replace(/\/$/, ""); return health(API); }))
+        : Promise.reject())
     .then(h => { online = true; presets = h.presets || [];
       // short groups as buttons, long ones (more than 12 folders) as a dropdown
       $("presets").innerHTML = presets.map(g=>`<span class="grp">${esc(g.group)}</span><div class="row">` + (g.items.length <= 12
@@ -583,9 +587,11 @@ document.querySelectorAll(".env").forEach(card=>{
           : `<select aria-label="${esc(g.group)}"><option value="">${g.items.length}개 중 선택…</option>` +
             g.items.map(p=>`<option value="${esc(p.path)}">${esc(p.name)}</option>`).join("") + "</select>") + "</div>").join("");
       $("presets").querySelectorAll("button").forEach(b=>b.addEventListener("click", ()=>browse(b.dataset.path)));
-      $("presets").querySelectorAll("select").forEach(sel=>sel.addEventListener("change", ()=>sel.value && browse(sel.value))); srv.className = "srv ok"; srv.innerHTML = "데모 서버 연결됨 · 이 PC에 있는 데이터로 이 PC에서 계산합니다."; })
+      $("presets").querySelectorAll("select").forEach(sel=>sel.addEventListener("change", ()=>sel.value && browse(sel.value))); srv.className = "srv ok";
+      srv.innerHTML = h.public ? "공개 데모 서버 연결됨 · 연구실 PC에 있는 데이터셋으로 연구실 PC에서 계산합니다. 한 번에 한 작업씩 처리하므로 다른 사람이 실행 중이면 기다릴 수 있습니다."
+                               : "데모 서버 연결됨 · 이 PC에 있는 데이터로 이 PC에서 계산합니다."; })
     .catch(() => { srv.className = "srv off";
-      srv.innerHTML = "이 페이지에서는 계산 서버가 없어 실행되지 않습니다. 직접 돌려 보려면 <a href=\"https://github.com/shyun-28/msa-keyframe\">저장소</a>를 받아 README대로 설치한 뒤 <code>python server.py</code>를 실행하고 <code>http://localhost:8000/#try</code>를 여세요."; runBtn.disabled = true;
+      srv.innerHTML = "지금은 공개 데모 서버가 꺼져 있어 실행되지 않습니다. 직접 돌려 보려면 <a href=\"https://github.com/shyun-28/msa-keyframe\">저장소</a>를 받아 README대로 설치한 뒤 <code>python server.py</code>를 실행하고 <code>http://localhost:8000/#try</code>를 여세요."; runBtn.disabled = true;
       ["local-path", "local-go", "local-up"].forEach(id=>$(id).disabled = true);
       $("local-info").textContent = "서버가 실행 중일 때만 폴더를 열 수 있습니다."; })
     .finally(refresh);
@@ -641,7 +647,7 @@ document.querySelectorAll(".env").forEach(card=>{
         const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 30000);
         try {
           const body = new Uint8Array(await f.arrayBuffer());
-          const r = await fetch(`/api/upload?session=${session}&name=${encodeURIComponent(f.name)}`,
+          const r = await fetch(`${API}/api/upload?session=${session}&name=${encodeURIComponent(f.name)}`,
                                 {method:"POST", body, signal:ctrl.signal});
           if (r.status === 400) throw Object.assign(new Error((await r.json()).error), {fatal:true});
           if (!r.ok) throw new Error(r.statusText);
@@ -672,13 +678,13 @@ document.querySelectorAll(".env").forEach(card=>{
       const body = {methods, descriptor: descriptor()};
       if (src() === "local") { body.path = local.path; body.max_frames = +($("local-frames")?.value || 0); }
       else body.session = await upload();
-      const r = await fetch("/api/run", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+      const r = await fetch(`${API}/api/run`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
       const j = await r.json();
       if (!r.ok) throw new Error(j.error);
       const t0 = Date.now();
       for (;;) {
         await new Promise(r=>setTimeout(r, 700));
-        const s = await (await fetch(`/api/job?id=${j.id}`)).json();
+        const s = await (await fetch(`${API}/api/job?id=${j.id}`)).json();
         prog(s.progress || 0, `${s.stage} · ${((Date.now()-t0)/1000).toFixed(0)} s`);
         if (s.state === "done") { render(s.result); break; }
         if (s.state === "error") throw new Error(s.error);

@@ -199,6 +199,19 @@
   .try-plots canvas{width:100%; aspect-ratio:1/1; display:block}
   .try-plots figcaption{margin-top:4px; font-size:12.5px; text-align:center}
   .try-plots figcaption b{color:var(--navy)}
+  .try-cond{display:flex; flex-wrap:wrap; gap:6px; margin:0 0 10px}
+  .try-cond span{font-size:12.5px; padding:3px 10px; border-radius:999px; background:var(--bg-2); color:var(--ink-2)}
+  .try-defs{display:grid; grid-template-columns:max-content 1fr; gap:6px 14px; margin:12px 0 0; font-size:13px; color:var(--ink-2)}
+  .try-defs dt{font-weight:700; color:var(--navy); white-space:nowrap}
+  .try-defs dd{margin:0}
+  .try-defs .src{color:var(--gray); font-size:12px}
+  .try-legend{display:flex; flex-wrap:wrap; gap:4px 16px; margin-top:16px; font-size:12.5px; color:var(--ink-2)}
+  .try-legend span{display:inline-flex; align-items:center; gap:6px}
+  .try-legend i{display:inline-block; flex:none}
+  .lg-gt{width:22px; height:6px; border-radius:3px; background:#d3d9e1}
+  .lg-traj{width:22px; height:1.5px; background:#1d2430}
+  .lg-kf{width:7px; height:7px; border-radius:50%; background:#1b3557}
+  .lg-loop{width:8px; height:8px; border-radius:50%; border:1.5px solid #d1352b}
   .soon{display:inline-block; font-size:11.5px; font-weight:700; padding:2px 9px; border-radius:6px; background:var(--orange-soft); color:var(--orange); vertical-align:4px; margin-left:8px}
 
   .yt{position:relative; aspect-ratio:16/9; border-radius:var(--radius); overflow:hidden; background:#000}
@@ -389,9 +402,11 @@
   </div>
   <div class="status" id="status" role="status"></div>
   <div id="try-result" hidden>
+    <div class="try-cond" id="try-cond"></div>
     <div class="table-wrap"><table id="try-table"></table></div>
+    <dl class="try-defs" id="try-defs"></dl>
+    <div class="try-legend" id="try-legend"></div>
     <div class="try-plots" id="try-plots"></div>
-    <p class="small muted" id="try-note"></p>
   </div>
 </section>
 
@@ -722,12 +737,19 @@ document.querySelectorAll(".env").forEach(card=>{
       plots.appendChild(fig);
       draw(cv, m, res.gt, box);
     });
-    const s1 = res.stage1_s;
-    $("try-note").textContent = `${res.frames.toLocaleString()} 프레임 · ` +
-      `Front-end ${FE[res.frontend] || res.frontend} · 디스크립터 ${DESC[res.descriptor] || res.descriptor} · ` +
-      (s1 ? `1단계(공통) ${FE[res.frontend] || res.frontend} ${s1.frontend.toFixed(1)} s, ${DESC[res.descriptor] || res.descriptor} ${s1.descriptor.toFixed(1)} s` : "1단계(공통)는 이 폴더에서 이전에 계산한 결과를 다시 사용") +
-      " · 열은 MSA 논문 Table II와 같음 · t. ATE / R. ATE = Back-end 최적화 후 위치 / 회전 오차가 Front-end 오도메트리 대비 줄어든 비율, Mem. = 키프레임 원본 스캔 크기 합, Time = 키프레임 샘플링 + Back-end" +
-      (gt ? " · 궤적은 GT에 SE(3) 정렬, 회색 띠 = GT" : " · poses.txt가 없어 t. ATE · R. ATE · F1-max는 생략했고 궤적은 정렬하지 않았습니다") + " · 점 = 키프레임, 빨간 원 = 루프 클로저가 생긴 위치";
+    $("try-cond").innerHTML = [`${res.frames.toLocaleString()} 프레임`, `Front-end ${FE[res.frontend] || res.frontend}`,
+      `디스크립터 ${DESC[res.descriptor] || res.descriptor}`].map(t=>`<span>${esc(t)}</span>`).join("");
+    // metric definitions from the MSA paper (Sec. V, Table I-II); Mem. and Time say what this demo measures
+    const defs = gt ? [
+      ["t. ATE ↑", "Back-end 최적화(PGO) 후 KISS-ICP 궤적의 위치 오차가 줄어든 비율"],
+      ["R. ATE ↑", "같은 방식으로 본 회전 오차 개선율"],
+      ["F1-max ↑", "장소 인식 정밀도-재현율 곡선의 최대 F1 · 정답 위치 3 m 이내 후보를 정답으로 봄"]] : [];
+    defs.push(["Mem. ↓", "메모리 사용량 · 여기서는 키프레임 원본 스캔 크기의 합"],
+              ["Time ↓", "실행 시간 · 여기서는 키프레임 샘플링 + Back-end"]);
+    $("try-defs").innerHTML = defs.map(([t,d])=>`<dt>${t}</dt><dd>${d}</dd>`).join("") +
+      (gt ? "" : `<dt></dt><dd class="src">poses.txt가 없어 t. ATE · R. ATE · F1-max는 계산하지 않았습니다</dd>`);
+    $("try-legend").innerHTML = (gt ? '<span><i class="lg-gt"></i>정답 궤적</span>' : "") +
+      '<span><i class="lg-traj"></i>추정 궤적</span><span><i class="lg-kf"></i>키프레임</span><span><i class="lg-loop"></i>루프 클로저</span>';
     $("try-result").hidden = false;
     $("try-result").scrollIntoView({behavior:"smooth", block:"start"});
   }

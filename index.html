@@ -199,6 +199,7 @@
   .try-plots canvas{width:100%; aspect-ratio:1/1; display:block}
   .try-plots figcaption{margin-top:4px; font-size:12.5px; text-align:center}
   .try-plots figcaption b{color:var(--navy)}
+  #try-table small.split{display:block; font-size:11.5px; color:var(--gray); white-space:nowrap}
   .try-cond{display:flex; flex-wrap:wrap; gap:6px; margin:0 0 10px}
   .try-cond span{font-size:12.5px; padding:3px 10px; border-radius:999px; background:var(--bg-2); color:var(--ink-2)}
   .try-defs{display:grid; grid-template-columns:max-content 1fr; gap:6px 14px; margin:12px 0 0; font-size:13px; color:var(--ink-2)}
@@ -723,7 +724,7 @@ document.querySelectorAll(".env").forEach(card=>{
                       ["R. ATE ↑", m=>pct(m.metrics.ate_rot_improvement_pct)],
                       ["F1-max ↑", m=>pct(m.metrics.f1_max == null ? null : 100*m.metrics.f1_max)]);
     cols.push(["Mem. ↓", m=>{ const v=m.metrics.memory_raw_scans_MB; return v>=1000 ? (v/1000).toFixed(2)+" GB" : v.toFixed(0)+" MB"; }],
-              ["Time ↓", m=>f1(m.metrics.time_total_s)+" s"]);
+              ["Time ↓", m=>`${f1(m.metrics.time_total_s)} s<small class="split">샘플링 ${f1(m.metrics.time_sampling_s)} + Back-end ${f1(m.metrics.time_backend_s)}</small>`]);
     $("try-table").innerHTML = `<thead><tr>${cols.map(c=>`<th>${c[0]}</th>`).join("")}</tr></thead><tbody>` +
       ms.map(m=>`<tr${m.method==="msa"?' class="hl"':""}>${cols.map(c=>`<td>${c[1](m)}</td>`).join("")}</tr>`).join("") + "</tbody>";
     const plots = $("try-plots"); plots.innerHTML = "";
@@ -745,7 +746,7 @@ document.querySelectorAll(".env").forEach(card=>{
       ["R. ATE ↑", "같은 방식으로 본 회전 오차 개선율"],
       ["F1-max ↑", "장소 인식 정밀도-재현율 곡선의 최대 F1 · 정답 위치 3 m 이내 후보를 정답으로 봄"]] : [];
     defs.push(["Mem. ↓", "메모리 사용량 · 여기서는 키프레임 원본 스캔 크기의 합"],
-              ["Time ↓", "실행 시간 · 여기서는 키프레임 샘플링 + Back-end"]);
+              ["Time ↓", "실행 시간 · 여기서는 키프레임 샘플링 + Back-end(장소 인식 · 루프 검증 · PGO), 두 값을 작은 글씨로 나눠 표시"]);
     $("try-defs").innerHTML = defs.map(([t,d])=>`<dt>${t}</dt><dd>${d}</dd>`).join("") +
       (gt ? "" : `<dt></dt><dd class="src">poses.txt가 없어 t. ATE · R. ATE · F1-max는 계산하지 않았습니다</dd>`);
     $("try-legend").innerHTML = (gt ? '<span><i class="lg-gt"></i>정답 궤적</span>' : "") +

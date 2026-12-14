@@ -28,6 +28,7 @@ COLUMNS = [
     ("f1_max", "F1-max", "{:.3f}"),
     ("ate_opt_m", "ATE (m)", "{:.2f}"),
     ("ate_improvement_pct", "ATE impr. (%)", "{:.1f}"),
+    ("ate_rot_improvement_pct", "R. ATE impr. (%)", "{:.1f}"),
 ]
 
 

@@ -220,6 +220,8 @@ def run_job(job):
             traj = (T_align[:3, :3] @ traj.T).T + T_align[:3, 3]
         metrics = {k2: (None if isinstance(v, float) and not np.isfinite(v) else v)
                    for k2, v in r.items() if not k2.startswith("_") and not isinstance(v, dict)}
+        if job["source"] == "local" and dataset_for(job["folder"]).get("rot_gt") is False:
+            metrics["ate_rot_improvement_pct"] = None  # GT orientation is made up (e.g. GPS heading)
         res["methods"].append({
             "method": m, "metrics": metrics, "traj": _xy(traj),
             "keyframes": [int(x) for x in r["_keyframes"]],

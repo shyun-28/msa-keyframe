@@ -18,7 +18,7 @@ import numpy as np
 from tqdm import tqdm
 
 from .backend import make_backend
-from .metrics import ate_rmse, complete_trajectory, loop_correctness, pr_metrics
+from .metrics import ate_rmse, ate_rot_rmse, complete_trajectory, loop_correctness, pr_metrics
 from .descriptors import descriptor_ops
 from .sampling import make_sampler
 
@@ -141,11 +141,15 @@ def run_method(method: str, dataset, stage1: Dict, n_frames: int, cfg: dict, out
     }
     if gt is not None:
         ate_odom, ate_opt = ate_rmse(odom, gt), ate_rmse(traj, gt)
+        rot_odom, rot_opt = ate_rot_rmse(odom, gt), ate_rot_rmse(traj, gt)
         pr = pr_metrics(pr_sims, pr_dists, delta)
         res.update({
             "ate_odom_m": ate_odom,
             "ate_opt_m": ate_opt,
-            "ate_improvement_pct": 100.0 * (ate_odom - ate_opt) / ate_odom,
+            "ate_improvement_pct": 100.0 * (ate_odom - ate_opt) / ate_odom,  # paper: t. ATE (% improv. after PGO)
+            "ate_rot_odom_deg": rot_odom,
+            "ate_rot_opt_deg": rot_opt,
+            "ate_rot_improvement_pct": 100.0 * (rot_odom - rot_opt) / rot_odom,  # paper: R. ATE
             "pr_auc": pr["auc"],
             "f1_max": pr["f1_max"],
             **loop_correctness(backend.loops, gt, max_trans_err=delta),

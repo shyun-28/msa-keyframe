@@ -41,6 +41,15 @@ def ate_rmse(est: np.ndarray, gt: np.ndarray) -> float:
     return float(np.sqrt(np.mean(np.sum((aligned - q) ** 2, axis=1))))
 
 
+def ate_rot_rmse(est: np.ndarray, gt: np.ndarray) -> float:
+    """Rotational ATE in degrees: RMSE of the rotation angle between estimated and GT
+    orientation, after the same SE(3) alignment (fitted on positions) as ate_rmse."""
+    T = umeyama_se3(est[:, :3, 3], gt[:, :3, 3])
+    d = np.transpose(T[:3, :3] @ est[:, :3, :3], (0, 2, 1)) @ gt[:, :3, :3]
+    ang = np.arccos(np.clip((np.trace(d, axis1=1, axis2=2) - 1) / 2, -1.0, 1.0))
+    return float(np.degrees(np.sqrt(np.mean(ang ** 2))))
+
+
 def pr_metrics(similarities: List[float], distances: List[float], delta: float) -> Dict[str, float]:
     """Same thresholds and TP/FP/FN definition as the official MSA evaluation
     (opt-key examples/pr_example.py: compute_pr_metrics_from_arrays)."""

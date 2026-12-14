@@ -16,4 +16,5 @@
   root: /HDD/SeePerSea/msa_ready # tools/prepare_seepersea.py: scans + GPS poses
   pattern: "*"
   label: "{0}"
+  rot_gt: false                  # GPS has no attitude: R. ATE is not reported
   note: "한계 사례: 수면에서는 스캔당 점이 40~60개뿐이라 오도메트리와 장소 인식이 동작하지 않습니다. 정답 궤적은 GPS(방향 없음)입니다."

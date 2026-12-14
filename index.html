@@ -700,13 +700,15 @@ document.querySelectorAll(".env").forEach(card=>{
   function render(res) {
     const ms = res.methods, gt = res.has_gt;
     ms.forEach(m=>{ if (m.metrics.loops == null) m.metrics.loops = m.loops.length; });  // no GT -> no loop metrics
-    // only the metrics the MSA paper reports: Memory, Time, F1-max, t. ATE improvement
+    // the MSA paper's Table II columns, in its order: t. ATE, R. ATE (% improvement
+    // over the odometry after PGO), F1-max, Mem., Time
     const pct = v => v == null ? "–" : v.toFixed(1) + " %";
-    const cols = [["방법", m=>`<b>${LABEL[m.method]||m.method}</b>`],
-      ["Memory ↓", m=>{ const v=m.metrics.memory_raw_scans_MB; return v>=1000 ? (v/1000).toFixed(2)+" GB" : v.toFixed(0)+" MB"; }],
-      ["Time ↓", m=>f1(m.metrics.time_total_s)+" s"]];
-    if (gt) cols.push(["F1-max ↑", m=>pct(m.metrics.f1_max == null ? null : 100*m.metrics.f1_max)],
-                      ["t. ATE 개선율 ↑", m=>pct(m.metrics.ate_improvement_pct)]);
+    const cols = [["방법", m=>`<b>${LABEL[m.method]||m.method}</b>`]];
+    if (gt) cols.push(["t. ATE ↑", m=>pct(m.metrics.ate_improvement_pct)],
+                      ["R. ATE ↑", m=>pct(m.metrics.ate_rot_improvement_pct)],
+                      ["F1-max ↑", m=>pct(m.metrics.f1_max == null ? null : 100*m.metrics.f1_max)]);
+    cols.push(["Mem. ↓", m=>{ const v=m.metrics.memory_raw_scans_MB; return v>=1000 ? (v/1000).toFixed(2)+" GB" : v.toFixed(0)+" MB"; }],
+              ["Time ↓", m=>f1(m.metrics.time_total_s)+" s"]);
     $("try-table").innerHTML = `<thead><tr>${cols.map(c=>`<th>${c[0]}</th>`).join("")}</tr></thead><tbody>` +
       ms.map(m=>`<tr${m.method==="msa"?' class="hl"':""}>${cols.map(c=>`<td>${c[1](m)}</td>`).join("")}</tr>`).join("") + "</tbody>";
     const plots = $("try-plots"); plots.innerHTML = "";
@@ -724,8 +726,8 @@ document.querySelectorAll(".env").forEach(card=>{
     $("try-note").textContent = `${res.frames.toLocaleString()} 프레임 · ` +
       `Front-end ${FE[res.frontend] || res.frontend} · 디스크립터 ${DESC[res.descriptor] || res.descriptor} · ` +
       (s1 ? `1단계(공통) ${FE[res.frontend] || res.frontend} ${s1.frontend.toFixed(1)} s, ${DESC[res.descriptor] || res.descriptor} ${s1.descriptor.toFixed(1)} s` : "1단계(공통)는 이 폴더에서 이전에 계산한 결과를 다시 사용") +
-      " · Time = 키프레임 샘플링 + Back-end, Memory = 키프레임 원본 스캔 크기 합, t. ATE 개선율 = Front-end 오도메트리만 쓴 궤적 대비" +
-      (gt ? " · 궤적은 GT에 SE(3) 정렬, 회색 띠 = GT" : " · poses.txt가 없어 F1-max · t. ATE 개선율은 생략했고 궤적은 정렬하지 않았습니다") + " · 점 = 키프레임, 빨간 원 = 루프 클로저가 생긴 위치";
+      " · 열은 MSA 논문 Table II와 같음 · t. ATE / R. ATE = Back-end 최적화 후 위치 / 회전 오차가 Front-end 오도메트리 대비 줄어든 비율, Mem. = 키프레임 원본 스캔 크기 합, Time = 키프레임 샘플링 + Back-end" +
+      (gt ? " · 궤적은 GT에 SE(3) 정렬, 회색 띠 = GT" : " · poses.txt가 없어 t. ATE · R. ATE · F1-max는 생략했고 궤적은 정렬하지 않았습니다") + " · 점 = 키프레임, 빨간 원 = 루프 클로저가 생긴 위치";
     $("try-result").hidden = false;
     $("try-result").scrollIntoView({behavior:"smooth", block:"start"});
   }
